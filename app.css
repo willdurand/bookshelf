@@ -90,6 +90,10 @@ footer {
   margin: 1em auto;
 }
 
+#stream.visible {
+  display: block;
+}
+
 #copy[disabled] {
   opacity: initial;
 }

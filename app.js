@@ -25,9 +25,6 @@ class App {
     this.#scanEl = document.querySelector("#scan");
     if ("mediaDevices" in navigator && "BarcodeDetector" in window) {
       this.#videoEl = document.querySelector("#stream");
-      this.#audioContext = window.AudioContext
-        ? new window.AudioContext()
-        : null;
       this.#scanEl.addEventListener(
         "click",
         this.#onScanButtonClick.bind(this),
@@ -50,6 +47,13 @@ class App {
   }
 
   async #onScanButtonClick() {
+    // The audio context must be created from a user gesture, otherwise browsers
+    // start it in a "suspended" state and no sound is ever played.
+    if (window.AudioContext) {
+      this.#audioContext ??= new window.AudioContext();
+      await this.#audioContext.resume();
+    }
+
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -69,31 +73,45 @@ class App {
     this.#scanEl.disabled = true;
 
     // Make video element visible and start the stream.
-    this.#videoEl.style.display = "block";
+    this.#videoEl.classList.add("visible");
     this.#videoEl.srcObject = stream;
-    this.#videoEl.play();
 
     try {
+      // The play() promise can reject, e.g. if the browser blocks autoplay.
+      await this.#videoEl.play().catch((err) => {
+        throw new Error(`could not start the video: ${err.message}`);
+      });
+
       const isbn = await this.#readISBN();
       this.#emitBeep();
       this.#updateSearchValue(isbn);
+      this.#hidePopoverMessage();
     } catch (err) {
       this.#showPopoverMessage(`Failed to read ISBN: ${err.message}`);
+    } finally {
+      // Stop the stream, hide the element and re-enable the scan button, even
+      // if something went wrong.
+      stream.getTracks().forEach((track) => track.stop());
+      this.#videoEl.srcObject = null;
+      this.#videoEl.classList.remove("visible");
+      this.#scanEl.disabled = false;
     }
-
-    // Stop the stream, hide the element.
-    stream.getTracks().forEach((track) => track.stop());
-    this.#videoEl.style.display = "none";
-    // Re-enable the scan button.
-    this.#scanEl.disabled = false;
   }
 
-  #onCopyButtonClick() {
+  async #onCopyButtonClick() {
     // Disable the copy button.
     this.#copyEl.disabled = true;
 
     // Copy the content to the clipboard.
-    navigator.clipboard.writeText(this.#searchEl.value);
+    try {
+      await navigator.clipboard.writeText(this.#searchEl.value);
+    } catch (err) {
+      this.#copyEl.disabled = false;
+      this.#showPopoverMessage(
+        `Failed to write to the clipboard: ${err.message}`,
+      );
+      return;
+    }
 
     const prevContent = this.#copyEl.textContent;
     this.#copyEl.textContent = "✅";
@@ -103,26 +121,26 @@ class App {
     }, 2000);
   }
 
-  async #readISBN() {
-    return new Promise((resolve, reject) => {
-      try {
-        const detector = new BarcodeDetector({ formats: ["ean_13"] });
+  async #readISBN(timeout = 15000) {
+    const detector = new BarcodeDetector({ formats: ["ean_13"] });
+    const deadline = Date.now() + timeout;
 
-        let intervalID;
-        intervalID = window.setInterval(async () => {
-          const barcodes = await detector.detect(this.#videoEl);
-          if (barcodes.length <= 0) {
-            return;
-          }
+    while (Date.now() < deadline) {
+      const barcodes = await detector.detect(this.#videoEl);
 
-          clearInterval(intervalID);
-          resolve(barcodes[0].rawValue.split(" ")[0]);
-        }, 500);
-      } catch (err) {
-        console.error("Failed to detect barcode:", err);
-        reject(err);
+      for (const barcode of barcodes) {
+        // Detectors can return a value with extra data appended to the ISBN
+        // (e.g. "978XXXXXXXXX 12345"), so we only keep the first part.
+        const isbn = barcode.rawValue.split(" ")[0];
+        if (/^\d{13}$/.test(isbn)) {
+          return isbn;
+        }
       }
-    });
+
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+    }
+
+    throw new Error("no barcode detected");
   }
 
   #updateSearchValue(value) {
@@ -130,8 +148,15 @@ class App {
     this.#list.search(value);
 
     const url = new URL(window.location);
-    url.searchParams.set("search", value);
-    window.history.pushState(null, null, url);
+    if (value) {
+      url.searchParams.set("search", value);
+    } else {
+      url.searchParams.delete("search");
+    }
+
+    // We replace the current history entry instead of adding a new one,
+    // otherwise the back button would walk through every searched value.
+    window.history.replaceState(null, null, url);
   }
 
   #emitBeep() {
@@ -148,6 +173,9 @@ class App {
     oscillator.frequency.value = 500;
     oscillator.connect(gain);
 
+    oscillator.addEventListener("ended", () => gain.disconnect(), {
+      once: true,
+    });
     oscillator.start(this.#audioContext.currentTime);
     oscillator.stop(this.#audioContext.currentTime + 0.1);
   }
@@ -155,13 +183,31 @@ class App {
   #showPopoverMessage(message) {
     console.warn(message);
 
-    if (!HTMLElement.prototype.hasOwnProperty("popover")) {
+    if (!App.#isPopoverSupported) {
       return;
     }
 
     this.#popoverMessageEl.textContent = message;
-    this.#popoverMessageEl.togglePopover();
+
+    // We only show the popover if it's not already open, otherwise a second
+    // message would hide the first one.
+    if (!this.#popoverMessageEl.matches(":popover-open")) {
+      this.#popoverMessageEl.showPopover();
+    }
   }
+
+  #hidePopoverMessage() {
+    if (
+      !App.#isPopoverSupported ||
+      !this.#popoverMessageEl.matches(":popover-open")
+    ) {
+      return;
+    }
+
+    this.#popoverMessageEl.hidePopover();
+  }
+
+  static #isPopoverSupported = "popover" in HTMLElement.prototype;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
