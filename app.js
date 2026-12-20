@@ -121,6 +121,25 @@ class App {
     }, 2000);
   }
 
+  #isValidISBN13(isbn) {
+    if (!/^\d{13}$/.test(isbn)) {
+      return false;
+    }
+
+    const digits = [...isbn].map(Number);
+
+    const checksum = digits
+      .slice(0, 12)
+      .reduce(
+        (sum, digit, index) => sum + digit * (index % 2 === 0 ? 1 : 3),
+        0,
+      );
+
+    const checkDigit = (10 - (checksum % 10)) % 10;
+
+    return checkDigit === digits[12];
+  }
+
   async #readISBN(timeout = 15000) {
     const detector = new BarcodeDetector({ formats: ["ean_13"] });
     const deadline = Date.now() + timeout;
@@ -132,7 +151,8 @@ class App {
         // Detectors can return a value with extra data appended to the ISBN
         // (e.g. "978XXXXXXXXX 12345"), so we only keep the first part.
         const isbn = barcode.rawValue.split(" ")[0];
-        if (/^\d{13}$/.test(isbn)) {
+
+        if (this.#isValidISBN13(isbn)) {
           return isbn;
         }
       }
