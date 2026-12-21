@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <link rel="stylesheet" href="pico.min.css">
-    <link rel="stylesheet" href="app.css?v=1797800617.772867">
+    <link rel="stylesheet" href="app.css?v=1797868768.3425">
     <script>
       if (window.location.hash === "#ha") {
         document.documentElement.className += " is-ha";
@@ -32,11 +32,20 @@
           </form>
           <button id="copy" class="outline secondary">📋</button>
           <button id="scan">scan</button>
+          <button id="batch" class="secondary">batch</button>
         </div>
 
         <div>
           <video id="stream"></video>
+          <button id="batch-stop" type="button" hidden>Stop</button>
         </div>
+
+        <details id="pending-section" hidden>
+          <summary>To add (<span id="pending-count">0</span>)</summary>
+          <ul id="pending"></ul>
+          <button id="pending-copy" class="outline secondary">Copy ISBNs</button>
+          <button id="pending-clear" class="outline secondary">Clear</button>
+        </details>
 
         <div class="overflow-auto">
           <table>
@@ -7531,12 +7540,12 @@
     </main>
     <footer>
       <div class="container">
-        <p><small>Last updated on 2026-12-20 22:03:37.772867</small></p>
+        <p><small>Last updated on 2026-12-21 16:59:28.342500</small></p>
       </div>
     </footer>
     <div id="popover-message" popover="auto"></div>
     <script src="list.min.js"></script>
     <script type="module" src="https://fastly.jsdelivr.net/npm/barcode-detector@2/dist/es/side-effects.min.js"></script>
-    <script src="app.js?v=1797800617.772867"></script>
+    <script src="app.js?v=1797868768.3425"></script>
   </body>
 </html>

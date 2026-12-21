@@ -1,6 +1,6 @@
-[data-theme=light],
-:root:not([data-theme=dark]),
-:host:not([data-theme=dark]) {
+[data-theme="light"],
+:root:not([data-theme="dark"]),
+:host:not([data-theme="dark"]) {
   --pico-color: #141414;
   --pico-code-color: #141414;
   --pico-form-element-color: #141414;
@@ -76,7 +76,7 @@ footer {
 .toolbox {
   display: grid;
   grid-gap: 1em;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   margin-bottom: 1em;
 
   input {
@@ -93,6 +93,46 @@ footer {
 #stream.visible {
   display: block;
   cursor: pointer;
+}
+
+/* Batch mode: the stop button stays reachable while the video is displayed. */
+#batch-stop {
+  position: fixed;
+  bottom: 1em;
+  left: 1em;
+  z-index: 10;
+  width: auto;
+  margin: 0;
+  padding: 1em 2em;
+}
+
+#pending-section {
+  margin-bottom: 1em;
+
+  button {
+    width: auto;
+    margin-bottom: 0;
+  }
+}
+
+#pending {
+  list-style: none;
+  padding: 0;
+  max-height: 12em;
+  overflow-y: auto;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    padding: 0;
+    margin: 0 0 0.25em;
+  }
+
+  button {
+    padding: 0 0.5em;
+    line-height: 1.5;
+  }
 }
 
 #copy[disabled] {
@@ -114,10 +154,10 @@ footer {
 
 @media (max-width: 700px) {
   .toolbox {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: auto 1fr 1fr;
 
     form {
-      grid-column: 1 / span 2;
+      grid-column: 1 / span 3;
     }
   }
 }
