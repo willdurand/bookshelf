@@ -1,4 +1,6 @@
 class App {
+  static #isPopoverSupported = "popover" in HTMLElement.prototype;
+
   #list;
   #copyEl;
   #popoverMessageEl;
@@ -6,6 +8,9 @@ class App {
   #searchEl;
   #videoEl;
   #audioContext;
+  // Set while a scan is in progress. It is used to ignore extra clicks on the
+  // scan button and to let the user cancel the scan.
+  #abortController = null;
 
   constructor() {
     this.#list = new List("books", {
@@ -29,6 +34,10 @@ class App {
         "click",
         this.#onScanButtonClick.bind(this),
       );
+      // Clicking the video cancels the scan in progress.
+      this.#videoEl.addEventListener("click", () =>
+        this.#abortController?.abort(),
+      );
     } else {
       this.#scanEl.remove();
     }
@@ -47,54 +56,87 @@ class App {
   }
 
   async #onScanButtonClick() {
-    // The audio context must be created from a user gesture, otherwise browsers
-    // start it in a "suspended" state and no sound is ever played.
-    if (window.AudioContext) {
-      this.#audioContext ??= new window.AudioContext();
-      await this.#audioContext.resume();
+    // Ignore clicks while a scan is already starting or running. This must be
+    // set synchronously, before the first `await`, otherwise a second click
+    // could start another scan while the permission prompt is still open.
+    if (this.#abortController) {
+      return;
     }
+    const abortController = new AbortController();
+    this.#abortController = abortController;
+    this.#scanEl.disabled = true;
 
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: "environment",
-        },
-      });
-    } catch (err) {
-      this.#showPopoverMessage(
-        `Failed to get access to the camera: ${err.message}`,
-      );
-      return;
-    }
+      // The audio context must be created from a user gesture, otherwise
+      // browsers start it in a "suspended" state and no sound is ever played.
+      // The beep is optional so a failure here must not prevent scanning.
+      if (window.AudioContext) {
+        try {
+          this.#audioContext ??= new window.AudioContext();
+          await this.#audioContext.resume();
+        } catch (err) {
+          console.warn(`Could not start the audio context: ${err.message}`);
+        }
+      }
 
-    // Disable the scan button.
-    this.#scanEl.disabled = true;
+      // Create the detector before asking for the camera: the API can exist
+      // while the `ean_13` format is unsupported on this platform, and we don't
+      // want to turn the camera on just to fail afterwards.
+      let detector;
+      try {
+        detector = await App.#createDetector();
+      } catch (err) {
+        this.#showPopoverMessage(
+          `Barcode scanning is not available: ${err.message}`,
+        );
+        return;
+      }
 
-    // Make video element visible and start the stream.
-    this.#videoEl.classList.add("visible");
-    this.#videoEl.srcObject = stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: "environment",
+          },
+        });
+      } catch (err) {
+        this.#showPopoverMessage(
+          `Failed to get access to the camera: ${err.message}`,
+        );
+        return;
+      }
 
-    try {
-      // The play() promise can reject, e.g. if the browser blocks autoplay.
-      await this.#videoEl.play().catch((err) => {
-        throw new Error(`could not start the video: ${err.message}`);
-      });
+      // Make video element visible and start the stream.
+      this.#videoEl.classList.add("visible");
+      this.#videoEl.srcObject = stream;
 
-      const isbn = await this.#readISBN();
-      this.#emitBeep();
-      this.#updateSearchValue(isbn);
-      this.#hidePopoverMessage();
-    } catch (err) {
-      this.#showPopoverMessage(`Failed to read ISBN: ${err.message}`);
+      try {
+        // The play() promise can reject, e.g. if the browser blocks autoplay.
+        await this.#videoEl.play().catch((err) => {
+          throw new Error(`could not start the video: ${err.message}`);
+        });
+
+        const isbn = await this.#readISBN(detector, abortController.signal);
+        this.#emitBeep();
+        this.#updateSearchValue(isbn);
+        this.#hidePopoverMessage();
+      } catch (err) {
+        // A cancellation requested by the user is not an error.
+        if (!abortController.signal.aborted) {
+          this.#showPopoverMessage(`Failed to read ISBN: ${err.message}`);
+        }
+      }
     } finally {
       // Stop the stream, hide the element and re-enable the scan button, even
       // if something went wrong.
-      stream.getTracks().forEach((track) => track.stop());
-      this.#videoEl.srcObject = null;
-      this.#videoEl.classList.remove("visible");
+      stream?.getTracks().forEach((track) => track.stop());
+      if (this.#videoEl) {
+        this.#videoEl.srcObject = null;
+        this.#videoEl.classList.remove("visible");
+      }
       this.#scanEl.disabled = false;
+      this.#abortController = null;
     }
   }
 
@@ -121,38 +163,43 @@ class App {
     }, 2000);
   }
 
-  #isValidISBN13(isbn) {
-    if (!/^\d{13}$/.test(isbn)) {
+  static async #createDetector() {
+    const formats = ["ean_13"];
+    const supported = await BarcodeDetector.getSupportedFormats();
+    if (!formats.every((format) => supported.includes(format))) {
+      throw new Error("the EAN-13 format is not supported");
+    }
+
+    return new BarcodeDetector({ formats });
+  }
+
+  // Valid ISBN-13s are EAN-13s that start with 978 or 979, and the last digit
+  // is a check digit. This filters out other products' barcodes.
+  static #isISBN13(value) {
+    if (!/^97[89]\d{10}$/.test(value)) {
       return false;
     }
 
-    const digits = [...isbn].map(Number);
-
-    const checksum = digits
-      .slice(0, 12)
-      .reduce(
-        (sum, digit, index) => sum + digit * (index % 2 === 0 ? 1 : 3),
-        0,
-      );
-
-    const checkDigit = (10 - (checksum % 10)) % 10;
-
-    return checkDigit === digits[12];
+    const sum = [...value].reduce(
+      (acc, digit, i) => acc + Number(digit) * (i % 2 === 0 ? 1 : 3),
+      0,
+    );
+    return sum % 10 === 0;
   }
 
-  async #readISBN(timeout = 15000) {
-    const detector = new BarcodeDetector({ formats: ["ean_13"] });
+  async #readISBN(detector, signal, timeout = 15000) {
     const deadline = Date.now() + timeout;
 
     while (Date.now() < deadline) {
+      signal.throwIfAborted();
+
       const barcodes = await detector.detect(this.#videoEl);
 
       for (const barcode of barcodes) {
         // Detectors can return a value with extra data appended to the ISBN
         // (e.g. "978XXXXXXXXX 12345"), so we only keep the first part.
         const isbn = barcode.rawValue.split(" ")[0];
-
-        if (this.#isValidISBN13(isbn)) {
+        if (App.#isISBN13(isbn)) {
           return isbn;
         }
       }
@@ -203,7 +250,10 @@ class App {
   #showPopoverMessage(message) {
     console.warn(message);
 
+    // Without popover support, fall back to a blocking dialog so the user
+    // still gets some feedback.
     if (!App.#isPopoverSupported) {
+      window.alert(message);
       return;
     }
 
@@ -226,8 +276,6 @@ class App {
 
     this.#popoverMessageEl.hidePopover();
   }
-
-  static #isPopoverSupported = "popover" in HTMLElement.prototype;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
