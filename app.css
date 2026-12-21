@@ -92,6 +92,7 @@ footer {
 
 #stream.visible {
   display: block;
+  cursor: pointer;
 }
 
 #copy[disabled] {
