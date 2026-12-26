@@ -235,7 +235,7 @@ class App {
         }
       });
 
-    document.querySelector("#pending-"clear").addEventListener("click", () => {
+    document.querySelector("#pending-clear").addEventListener("click", () => {
       if (window.confirm("Clear the whole pending list?")) {
         this.#savePending([]);
         this.#renderPending();
