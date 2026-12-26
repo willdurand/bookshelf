@@ -235,7 +235,7 @@ class App {
         }
       });
 
-    document.querySelector("#pending-clear").addEventListener("click", () => {
+    document.querySelector("#pending-"clear").addEventListener("click", () => {
       if (window.confirm("Clear the whole pending list?")) {
         this.#savePending([]);
         this.#renderPending();
@@ -427,7 +427,7 @@ class App {
 
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "outline secondary";
+        remove.className = "outline";
         remove.textContent = "✕";
         remove.addEventListener("click", () => {
           this.#savePending(this.#loadPending().filter((i) => i !== isbn));
